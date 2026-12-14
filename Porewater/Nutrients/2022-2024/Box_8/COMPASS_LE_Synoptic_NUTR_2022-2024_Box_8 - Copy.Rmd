@@ -1,0 +1,2739 @@
+---
+title: "COMPASS LE Synoptic Porewater Nutrients 2022–2024"
+author: "Fausto Machado-Silva & Roberta B. Peixoto"
+date: "`r Sys.Date()`"
+
+# output:
+#   html_document:
+#     toc: true
+#     toc_depth: 2
+#     number_sections: true
+#     theme: readable
+# output_dir: "To Be Reviewed/HTML"
+
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    number_sections: true
+    df_print: paged
+    theme: flatly
+---
+
+\newpage
+
+## Run Information
+
+```{r run information, include=TRUE}
+#set the run date & user name 
+  run_code_date <- "12/07/2026"
+  sample_year <- "2023"
+  sample_month <- "Feb"
+  user <- "Fausto Machado-Silva"
+  QAQC_by <- "Fausto Machado-Silva"
+
+#identify the files you want to read in 
+#identify the files you want to read in
+setwd("C:/GitHub/LE-Synoptic-discrete-data/Porewater/Nutrients/2022-2024/Box_8")  
+# read in as a list to accommodate multiple runs in a month
+data_files <- c("Raw Data/COMPASS_Box8_MonMon_NUTR_SO4.PO4redo_465-509_Mar_2023_JB.csv"
+                  )
+
+  data_list <- lapply(data_files, read.csv)
+  data_file <- dplyr::bind_rows(data_list)
+
+  
+# Define the file path for QAQC log file - NO Need to change just check year 
+  file_path <- "Raw Data/COMPASS_Box8_MonMon_Nutrients_QAQC_Std_curves_log.csv"
+  final_path <- "Processed Data/COMPASS_Box8_MonMon_Nutrients.csv"
+
+#record any notes about the run or anything other info here: 
+  run_notes <- "only PO4 and SO4" #Add notes from QAQC
+  
+#Set up file path for metadata 
+  #downloaded metadata csv - downloaded from Google drive as csv for this year
+  Raw_Metadata = "Raw Data/Samples_Current_Raw_Data_to_Raw_Metadata_Box_8.csv"
+  
+#Set up file path for standard curves 
+  #downloaded metadata csv - downloaded from Google drive as csv for this year
+  st_curve = "Raw Data/COMPASS_LE_Nutrients_St_curve_Box8_NOx_NO2_NH4_SO4.csv"
+
+  cat(run_notes)
+```
+
+##Setup
+
+```{r setup, include=FALSE}
+
+# let you know which section you are in 
+cat("Setup")
+
+#a link to the Gitbook or whatever protocol you are using for this analysis 
+
+
+# load/install packages
+if (!require("pacman")) install.packages("pacman")
+pacman::p_load(
+  dplyr,
+  purrr,
+  ggplot2,
+  ggpubr,
+  tidyr,
+  tidyverse,
+  lubridate,
+  tinytex,
+  stringr,
+  writexl,
+  readr,
+  readxl,
+  purrr,
+  broom, 
+  patchwork)
+
+# Coefficients / constants that are needed for calculations 
+N_mw <- 14.0067    # molecular weight of N 
+P_mw <- 30.973762  # molecular weight of P 
+S_mw <- 32.06      # molecular weight of S
+Con1 <- 1000       # conversion factor value
+Con2 <- 1000000    # conversion factor value 
+
+# Detection limits ----------------------------------------------------
+
+NOx_dl <- 0.004  # mg N/L
+NH3_dl <- 0.002  # mg N/L
+PO4_dl <- 0.0015 # mg P/L
+NO2_dl <- 0.2    # ug N/L
+SO4_dl <- 0.09   # mg SO4/L
+
+# Highest calibration standards --------------------------------------
+
+NOx_top <- 1     # mg N/L
+NH3_top <- 2     # mg N/L
+PO4_top <- 1     # mg P/L
+NO2_top <- 200   # ug N/L
+SO4_top <- 40    # mg SO4/L
+
+
+# CCB acceptance criteria --------------------------------------------
+# +/- 2% of the highest calibration standard (SEAL technician)
+CCB_tolerance <- 0.02
+
+# CCV acceptance criteria --------------------------------------------
+# CCV expected concentration = midpoint of calibration range
+# Acceptable recovery = 90-110% of expected concentration
+
+CCV_tolerance <- 0.10
+
+NOx_CCV <- NOx_top / 2
+NH3_CCV <- NH3_top / 2
+PO4_CCV <- PO4_top / 2
+SO4_CCV <- SO4_top / 2
+NO2_CCV <- NO2_top / 2
+
+
+# Other QAQC thresholds ----------------------------------------------
+
+r2_cutoff <- 0.990
+
+chk_flag <- 0.25
+
+chks_flag <- 60
+
+rep_flag <- 25
+
+
+# Spike concentrations -----------------------------------------------
+
+NOx_Spk <- 0.5
+NH3_Spk <- 1
+PO4_Spk <- 0.152
+
+
+# Performance check concentrations -----------------------------------
+
+NH3_pe <- 1.034
+NOx_pe <- 1.51
+PO4_pe <- 0.824
+
+```
+
+##Read in metadata and create similar sample IDs for matching to samples
+
+```{r pull in metadata for later, include=FALSE}
+
+#read in the raw metadata file 
+raw_metadata <- read.csv(Raw_Metadata, check.names = TRUE)
+
+head(raw_metadata)
+# 1_1_R34_4192024_ch1_trC_cm
+
+##Format Date column 
+raw_metadata$Date_formatted <- paste0(
+  raw_metadata$Year,
+  sprintf("%02d", raw_metadata$Month),
+  sprintf("%02d", raw_metadata$Day)
+)
+
+#Create NUTR IDs from what was collected for comparison later
+raw_metadata <- raw_metadata %>%
+  mutate(NUTR_ID = paste(Box,
+                         box_trail, 
+                         Vial_number, 
+                         Date_formatted, 
+                         paste0(Site), 
+                         paste0(Zone),
+                         paste0(Water),
+                         paste0(Sampler),
+                         paste0(Repl),
+                         paste0(Depth, "cm"),
+                        sep = "_"), 
+                              NA) 
+
+#Take out the columns and rows that are not relevant
+nutr_metadata <- raw_metadata %>%
+  select(-"NA") %>%
+  # only keep specific columns
+  filter(!is.na(NUTR_ID) & NUTR_ID != "")  # remove missing/blank NUTR_ID rows
+
+```
+
+\newpage
+
+##Import Data & Clean
+
+```{r Import Data, include=FALSE}
+cat("Import Data")
+
+#set file path for data - in run info chunk 
+path <- ("file path")
+
+#Read in Raw Data 
+data <- data_file
+
+data$Dilution = (data$Man.Dil.Factor*data$Auto.Dil.Factor)
+data$Run_number = 1
+
+data$datetime <- parse_date_time(
+  data$Date.and.Time,
+  orders = c("mdY HM", "Ymd HMS"),
+  tz = "America/New_York"
+)
+
+data$Run_Date <- as.Date(data$datetime)
+
+
+# Rename columns
+df_all <- data %>%
+  select(Sample_Name = Sample.ID,
+         Run_Number = Run_number,
+         Conc = Results,
+         Absorbance = Absorbance,
+         Dilution = Dilution,
+         Unit = Units,
+         Test = Test,
+         Run_Date = Run_Date,
+         datetime = datetime) 
+
+
+df_all <- df_all %>%
+  mutate(
+    Test2 = case_when(
+      grepl("NOx|Nitrate", Test, ignore.case = TRUE) ~ "NOx",
+      grepl("Ammonia|Ammonium|NH3|NH4", Test, ignore.case = TRUE) ~ "NH3",
+      grepl("PO4|Phosphate|Orthophosphate", Test, ignore.case = TRUE) ~ "PO4",
+      grepl("SO4|Sulfate|Sulphate", Test, ignore.case = TRUE) ~ "SO4",
+      grepl("NO2|Nitrite", Test, ignore.case = TRUE) ~ "NO2",
+      TRUE ~ NA_character_
+    )
+  )
+
+#Checking column headers
+head(df_all)
+
+
+
+```
+
+## Assessing standard Curves
+
+```{r Pull out Standard Curves, echo=FALSE}
+
+#### Standard curves - automatic per Run_Date for all analyses ####
+
+# Read standard curve data --------------------------------------------
+
+if (!file.exists(st_curve)) {
+  stop("Standard curve file not found: ", st_curve)
+}
+
+stds <- read.csv(st_curve)
+
+stds$Run_Date <- as.Date(
+  stds$Run_Date,
+  tryFormats = c("%m/%d/%Y", "%Y-%m-%d")
+)
+
+# Standardize analyte names -------------------------------------------
+
+stds <- stds %>%
+  mutate(
+    Test2 = case_when(
+      grepl("NOx|Nitrate", Test, ignore.case = TRUE) ~ "NOx",
+      grepl("Ammonia|Ammonium|NH3|NH4", Test, ignore.case = TRUE) ~ "NH3",
+      grepl("PO4|Phosphate", Test, ignore.case = TRUE) ~ "PO4",
+      grepl("SO4|Sulfate|Sulphate", Test, ignore.case = TRUE) ~ "SO4",
+      grepl("NO2|Nitrite", Test, ignore.case = TRUE) ~ "NO2",
+      TRUE ~ NA_character_
+    )
+  )
+
+analytes_run <- unique(na.omit(stds$Test2))
+
+print(analytes_run)
+
+
+# Empty objects for analytes not analyzed -----------------------------
+
+empty_curve <- tibble(
+  Test = character(),
+  Run_Date = as.Date(character()),
+  Intercept = numeric(),
+  Slope = numeric(),
+  Linear = numeric(),
+  Quadratic = numeric(),
+  R_squared = numeric()
+)
+
+empty_labels <- tibble(
+  Test = character(),
+  Run_Date = as.Date(character()),
+  Intercept = numeric(),
+  Slope = numeric(),
+  Linear = numeric(),
+  Quadratic = numeric(),
+  R_squared = numeric(),
+  R2_display = numeric(),
+  label = character()
+)
+
+
+# Separate standards by analyte ---------------------------------------
+
+stds_NOx <- stds %>% filter(Test2 == "NOx")
+stds_NH3 <- stds %>% filter(Test2 == "NH3")
+stds_PO4 <- stds %>% filter(Test2 == "PO4")
+stds_SO4 <- stds %>% filter(Test2 == "SO4")
+stds_NO2 <- stds %>% filter(Test2 == "NO2")
+
+
+# Function to calculate standard curves -------------------------------
+
+calculate_curve <- function(df, analyte) {
+
+  if (nrow(df) == 0) {
+    return(empty_curve)
+  }
+
+  runs <- split(df, df$Run_Date, drop = TRUE)
+
+  results <- purrr::map_dfr(runs, function(d) {
+
+    # Quadratic curve for sulfate
+    if (analyte == "SO4") {
+
+      if (nrow(d) < 3 || n_distinct(d$Absorbance) < 3) {
+        stop("Insufficient standards for SO4 on ", unique(d$Run_Date))
+      }
+
+      fit <- lm(
+        Conc ~ Absorbance + I(Absorbance^2),
+        data = d
+      )
+
+    } else {
+
+      # Linear curves for other analytes
+      if (nrow(d) < 2 || n_distinct(d$Absorbance) < 2) {
+        stop("Insufficient standards for ", analyte,
+             " on ", unique(d$Run_Date))
+      }
+
+      fit <- lm(
+        Conc ~ Absorbance,
+        data = d
+      )
+    }
+
+    coefs <- coef(fit)
+
+    tibble(
+      Test = analyte,
+      Run_Date = unique(d$Run_Date),
+      Intercept = unname(coefs[1]),
+      Slope = if (analyte == "SO4") NA_real_ else unname(coefs[2]),
+      Linear = if (analyte == "SO4") unname(coefs[2]) else NA_real_,
+      Quadratic = if (analyte == "SO4") unname(coefs[3]) else NA_real_,
+      R_squared = summary(fit)$r.squared
+    )
+
+  })
+
+  results
+}
+
+
+# Calculate curves automatically --------------------------------------
+
+std_curve_NOx <- calculate_curve(stds_NOx, "NOx")
+std_curve_NH3 <- calculate_curve(stds_NH3, "NH3")
+std_curve_PO4 <- calculate_curve(stds_PO4, "PO4")
+std_curve_SO4 <- calculate_curve(stds_SO4, "SO4")
+std_curve_NO2 <- calculate_curve(stds_NO2, "NO2")
+
+
+# Create R2 labels -----------------------------------------------------
+
+make_labels <- function(df) {
+
+  if (nrow(df) == 0) {
+    return(empty_labels)
+  }
+
+  df %>%
+    mutate(
+      R2_display = signif(R_squared, 12),
+      label = paste0(
+        "R² = ",
+        formatC(R2_display, digits = 12, format = "f")
+      )
+    )
+}
+
+
+NOx_labels <- make_labels(std_curve_NOx)
+NH3_labels <- make_labels(std_curve_NH3)
+PO4_labels <- make_labels(std_curve_PO4)
+SO4_labels <- make_labels(std_curve_SO4)
+NO2_labels <- make_labels(std_curve_NO2)
+
+
+# Combine outputs ------------------------------------------------------
+
+stds_combo <- bind_rows(
+  stds_NOx,
+  stds_NH3,
+  stds_PO4,
+  stds_SO4,
+  stds_NO2
+)
+
+std_curve_combo <- bind_rows(
+  std_curve_NOx,
+  std_curve_NH3,
+  std_curve_PO4,
+  std_curve_SO4,
+  std_curve_NO2
+)
+
+
+# Report available standard curves ------------------------------------
+
+cat("\nAnalytes with standard curves:\n")
+
+print(analytes_run)
+
+cat("\nStandard curve results:\n")
+
+print(std_curve_combo)
+
+cat("\nNumber of curves by analyte:\n")
+
+print(
+  sapply(
+    list(
+      NOx = std_curve_NOx,
+      NH3 = std_curve_NH3,
+      PO4 = std_curve_PO4,
+      SO4 = std_curve_SO4,
+      NO2 = std_curve_NO2
+    ),
+    nrow
+  )
+)
+```
+
+## Plot standard curves
+
+```{r Plot Standard Curves, echo=FALSE}
+
+#### Plot Standard Curves --------------------------------------------
+
+# Colors for each analyte
+analyte_colors <- c(
+  NOx = "coral",
+  NH3 = "darkgoldenrod",
+  PO4 = "darkkhaki",
+  SO4 = "darkgrey",
+  NO2 = "darkgreen"
+)
+
+# Function to plot standard curves
+plot_standard_curve <- function(df, labels, analyte) {
+
+  if (nrow(df) == 0) {
+    return(NULL)
+  }
+
+  curve_formula <- if (analyte == "SO4") {
+    y ~ poly(x, 2, raw = TRUE)
+  } else {
+    y ~ x
+  }
+
+  ggplot(df, aes(x = Conc, y = Absorbance)) +
+    geom_point(size = 3) +
+    geom_smooth(
+      method = "lm",
+      formula = curve_formula,
+      se = FALSE,
+      color = analyte_colors[[analyte]]
+    ) +
+    facet_wrap(~Run_Date) +
+    geom_text(
+      data = labels,
+      aes(x = Inf, y = Inf, label = label),
+      hjust = 1.05,
+      vjust = 1.5,
+      inherit.aes = FALSE,
+      size = 4
+    ) +
+    theme_bw() +
+    labs(
+      x = "Concentration",
+      y = "Absorbance",
+      title = paste(analyte, "Standard Curves")
+    )
+}
+
+
+# Generate plots automatically ----------------------------------------
+
+NOx_curve_plot <- plot_standard_curve(stds_NOx, NOx_labels, "NOx")
+NH3_curve_plot <- plot_standard_curve(stds_NH3, NH3_labels, "NH3")
+PO4_curve_plot <- plot_standard_curve(stds_PO4, PO4_labels, "PO4")
+SO4_curve_plot <- plot_standard_curve(stds_SO4, SO4_labels, "SO4")
+NO2_curve_plot <- plot_standard_curve(stds_NO2, NO2_labels, "NO2")
+
+
+# Print only available plots ------------------------------------------
+
+curve_plots <- list(
+  NOx = NOx_curve_plot,
+  NH3 = NH3_curve_plot,
+  PO4 = PO4_curve_plot,
+  SO4 = SO4_curve_plot,
+  NO2 = NO2_curve_plot
+)
+
+for (p in curve_plots) {
+  if (!is.null(p)) {
+    print(p)
+  }
+}
+
+
+#### Report on R2 Cutoffs --------------------------------------------
+
+options(digits = 10)
+
+# Assess R2 for all available curves
+r2_qc_all <- std_curve_combo %>%
+  mutate(
+    decision = case_when(
+      is.na(R_squared) ~ paste(Test, "Curve R2 missing: REASSESS"),
+      R_squared < r2_cutoff ~ paste(Test, "Curve R2 below cutoff: REASSESS"),
+      TRUE ~ paste(Test, "Curve R2 acceptable: PROCEED")
+    ),
+    Curve_Type = if_else(
+      Test == "SO4",
+      "Quadratic",
+      "Linear"
+    )
+  )
+
+
+# Include Box ID -------------------------------------------------------
+
+box_id <- stringr::str_extract(
+  basename(file_path),
+  "Box\\d+"
+)
+
+r2_qc_all <- r2_qc_all %>%
+  mutate(Box = box_id)
+
+
+#### Add metadata to current run -------------------------------------
+
+stdf_cols <- c(
+  "Box",
+  "Test",
+  "Run_Date",
+  "Curve_Type",
+  "Intercept",
+  "Slope",
+  "Linear",
+  "Quadratic",
+  "R_squared",
+  "decision",
+  "User",
+  "Date_QAQC"
+)
+
+stdf_new <- r2_qc_all %>%
+  mutate(
+    User = user,
+    Date_QAQC = Sys.Date()
+  ) %>%
+  select(all_of(stdf_cols))
+
+
+#### Read existing QAQC log ------------------------------------------
+
+if (file.exists(file_path)) {
+
+  stdf_log <- read.csv(
+    file_path,
+    stringsAsFactors = FALSE,
+    check.names = FALSE
+  )
+
+  missing_cols <- setdiff(stdf_cols, names(stdf_log))
+
+  stdf_log[missing_cols] <- NA
+
+  stdf_log <- stdf_log %>%
+    select(all_of(stdf_cols)) %>%
+    mutate(
+      Run_Date = as.Date(Run_Date),
+      Date_QAQC = as.Date(Date_QAQC)
+    )
+
+} else {
+
+  stdf_log <- stdf_new[0, ]
+
+}
+
+
+#### Update QAQC log --------------------------------------------------
+
+# Replace previous records for the same Box, Test and Run_Date
+# Preserve all other historical records
+
+stdf_log <- stdf_log %>%
+  anti_join(
+    stdf_new,
+    by = c("Box", "Test", "Run_Date")
+  ) %>%
+  bind_rows(stdf_new) %>%
+  arrange(Box, Test, Run_Date)
+
+
+# Export updated QAQC log
+write.csv(
+  stdf_log,
+  file_path,
+  row.names = FALSE
+)
+
+
+#### Prepare log for visualization ------------------------------------
+
+log <- stdf_log %>%
+  mutate(
+    Test = factor(
+      Test,
+      levels = c("NOx", "NH3", "PO4", "SO4", "NO2")
+    )
+  )
+
+log_all <- log %>%
+  filter(Test != "SO4")
+
+log_SO4 <- log %>%
+  filter(Test == "SO4")
+
+
+#### Plot Slope Drift Assessment --------------------------------------
+
+# Linear analytes
+Slopes_chk1 <- NULL
+
+if (nrow(log_all) > 0) {
+
+  Slopes_chk1 <- ggplot(
+    log_all,
+    aes(Run_Date, Slope, color = Test)
+  ) +
+    geom_point(size = 4) +
+    geom_line(aes(group = Test)) +
+    facet_wrap(~Test, scales = "free") +
+    theme_bw() +
+    labs(
+      title = "Slope Drift Assessment",
+      x = "Run Date",
+      y = "Slope"
+    ) +
+    scale_color_manual(values = analyte_colors)
+
+  print(Slopes_chk1)
+}
+
+
+# Sulfate quadratic coefficient
+Slopes_chk2 <- NULL
+
+# Sulfate linear coefficient
+Slopes_chk3 <- NULL
+
+if (nrow(log_SO4) > 0) {
+
+  Slopes_chk2 <- ggplot(
+    log_SO4,
+    aes(Run_Date, Quadratic)
+  ) +
+    geom_point(size = 4, color = "darkgrey") +
+    geom_line(color = "darkgrey") +
+    theme_bw() +
+    labs(
+      title = "SO4 Quadratic Coefficient Drift",
+      x = "Run Date",
+      y = "Quadratic coefficient"
+    )
+
+  Slopes_chk3 <- ggplot(
+    log_SO4,
+    aes(Run_Date, Linear)
+  ) +
+    geom_point(size = 4, color = "grey40") +
+    geom_line(color = "grey40") +
+    theme_bw() +
+    labs(
+      title = "SO4 Linear Coefficient Drift",
+      x = "Run Date",
+      y = "Linear coefficient"
+    )
+
+  print(Slopes_chk2)
+  print(Slopes_chk3)
+}
+
+
+#### Print QAQC Table -------------------------------------------------
+
+knitr::kable(
+  log,
+  digits = 12,
+  caption = "Standard Curve R² Acceptance by Run Date"
+)
+
+
+#### Add R2 Flags to Sample Data --------------------------------------
+
+# Use current run curves, not historical log records
+
+log2 <- std_curve_combo %>%
+  select(
+    Test,
+    Run_Date,
+    R_squared
+  )
+
+
+df_all1 <- df_all %>%
+  left_join(
+    log2,
+    by = c(
+      "Test2" = "Test",
+      "Run_Date" = "Run_Date"
+    )
+  )
+
+
+# Evaluate R2 by analyte and run date
+df_all2 <- df_all1 %>%
+  mutate(
+    flag_value = case_when(
+      is.na(Test2) ~ NA_character_,
+      is.na(R_squared) ~ paste0(Test2, " curve missing"),
+      R_squared < r2_cutoff ~ paste0(Test2, " r2 low"),
+      TRUE ~ ""
+    )
+  )
+
+
+# Create all QAQC flag columns ----------------------------------------
+
+df_all <- df_all2 %>%
+  mutate(
+    NOx_flag = if_else(Test2 == "NOx", flag_value, ""),
+    NH3_flag = if_else(Test2 == "NH3", flag_value, ""),
+    PO4_flag = if_else(Test2 == "PO4", flag_value, ""),
+    SO4_flag = if_else(Test2 == "SO4", flag_value, ""),
+    NO2_flag = if_else(Test2 == "NO2", flag_value, "")
+  )
+
+
+#### Final checks -----------------------------------------------------
+
+cat("\nStandard curve QAQC completed.\n")
+
+print(
+  r2_qc_all %>%
+    select(Test, Run_Date, Curve_Type, R_squared, decision)
+)
+
+cat("\nQAQC flag columns created:\n")
+
+print(
+  names(df_all)[grepl("_flag$", names(df_all))]
+)
+
+```
+
+\newpage
+
+##Dilution Corrections - ensure the latest dilution is kept
+
+```{r Dilution Corrections, echo=FALSE}
+
+#### Dilution Corrections --------------------------------------------
+
+cat("Dilution Corrections")
+
+# Prepare dilution values and preserve original sample names
+
+df_all_cor <- df_all %>%
+  mutate(
+    Dilution = as.numeric(Dilution),
+    Dilution = if_else(
+      !is.na(Dilution) & Dilution == 0,
+      1,
+      Dilution
+    ),
+    Original_Name = Sample_Name
+  )
+
+
+# Identify actual samples, excluding QC -------------------------------
+
+df_samples <- df_all_cor %>%
+  filter(
+    !is.na(Sample_Name),
+    grepl("^[0-9]+_", Sample_Name)
+  )
+
+
+# Check for duplicate samples -----------------------------------------
+
+df_duplicates <- df_samples %>%
+  group_by(Test2, Sample_Name) %>%
+  filter(n() > 1) %>%
+  ungroup()
+
+
+# Report duplicated samples -------------------------------------------
+
+if (nrow(df_duplicates) > 0) {
+
+  message("Potential duplicate samples detected:")
+
+  print(
+    df_duplicates %>%
+      group_by(Test2, Sample_Name) %>%
+      summarise(
+        n_dups = n(),
+        dilutions = paste(
+          unique(Dilution),
+          collapse = ", "
+        ),
+        .groups = "drop"
+      )
+  )
+
+} else {
+
+  message("No duplicated samples detected.")
+
+}
+
+
+# Select results -------------------------------------------------------
+
+# Keep the highest dilution for repeated measurements.
+# If dilution is identical, retain the most recent measurement.
+# Preserve QC records separately.
+
+df_samples_selected <- df_samples %>%
+  group_by(Test2, Sample_Name) %>%
+  arrange(
+    desc(Dilution),
+    desc(datetime),
+    .by_group = TRUE
+  ) %>%
+  slice(1) %>%
+  ungroup()
+
+
+# Preserve QC records --------------------------------------------------
+
+df_qc <- df_all_cor %>%
+  filter(
+    is.na(Sample_Name) |
+    !grepl("^[0-9]+_", Sample_Name)
+  )
+
+
+# Combine selected samples and QC -------------------------------------
+
+df_all_cor <- bind_rows(
+  df_samples_selected,
+  df_qc
+) %>%
+  arrange(datetime)
+
+
+# Final check ----------------------------------------------------------
+
+cat("\nNumber of rows after dilution correction:",
+    nrow(df_all_cor), "\n")
+
+cat("Remaining duplicate sample/analyte combinations:\n")
+
+df_all_cor %>%
+  filter(grepl("^[0-9]+_", Sample_Name)) %>%
+  count(Test2, Sample_Name) %>%
+  filter(n > 1) %>%
+  print()
+
+```
+
+## Check NOx Reduction Efficiency
+
+```{r Assess reduction Efficiency, echo=FALSE}
+
+#### Assess NOx Reduction and NO2 Recovery Efficiency ----------------
+
+cat("Assess Reduction Efficiency\n")
+
+# Identify standards used for efficiency calculations -----------------
+
+red_eff_NOx <- stds %>%
+  filter(Test2 == "NOx", Target > 0.1)
+
+rec_eff_NO2 <- stds %>%
+  filter(Test2 == "NO2", Target > 20)
+
+
+# Function to calculate efficiency -----------------------------------
+
+calculate_efficiency <- function(df) {
+
+  if (nrow(df) == 0) {
+    return(
+      df %>%
+        mutate(
+          Eff_Percent = numeric(0),
+          Bias = numeric(0),
+          Eff_flag = character(0),
+          row_num = integer(0)
+        )
+    )
+  }
+
+  df %>%
+    group_by(Run_Date) %>%
+    mutate(
+      Eff_Percent = if_else(
+        Target > 0,
+        Conc / Target * 100,
+        NA_real_
+      ),
+      Bias = if_else(
+        Target > 0,
+        (Conc - Target) / Target * 100,
+        NA_real_
+      ),
+      Eff_flag = case_when(
+        is.na(Eff_Percent) ~ NA_character_,
+        Eff_Percent >= 90 & Eff_Percent <= 105 ~ "YES",
+        TRUE ~ "NO, rerun"
+      ),
+      row_num = row_number()
+    ) %>%
+    ungroup()
+}
+
+
+# Calculate efficiency ------------------------------------------------
+
+red_eff_NOx <- calculate_efficiency(red_eff_NOx)
+
+rec_eff_NO2 <- calculate_efficiency(rec_eff_NO2)
+
+
+#### Plot Efficiency --------------------------------------------------
+
+# Function to plot efficiency by standard ID
+
+plot_efficiency <- function(df, analyte, title) {
+
+  if (nrow(df) == 0) {
+    return(NULL)
+  }
+
+  ggplot(
+    df,
+    aes(x = ID, y = Eff_Percent, fill = Eff_flag)
+  ) +
+    geom_col() +
+    facet_wrap(~Run_Date) +
+    scale_fill_manual(
+      values = c(
+        "YES" = "midnightblue",
+        "NO, rerun" = "darkred"
+      )
+    ) +
+    theme_classic() +
+    labs(
+      x = "Standard ID",
+      y = "Efficiency (%)",
+      title = title
+    ) +
+    theme(legend.position = "bottom")
+}
+
+
+red_eff_NOx_plot <- plot_efficiency(
+  red_eff_NOx,
+  "NOx",
+  "NOx Reduction Efficiency"
+)
+
+rec_eff_NO2_plot <- plot_efficiency(
+  rec_eff_NO2,
+  "NO2",
+  "NO2 Recovery Efficiency"
+)
+
+
+# Print available plots
+
+if (!is.null(red_eff_NOx_plot)) {
+  print(red_eff_NOx_plot)
+}
+
+if (!is.null(rec_eff_NO2_plot)) {
+  print(rec_eff_NO2_plot)
+}
+
+
+#### Plot Efficiency vs Target Concentration -------------------------
+
+plot_efficiency_target <- function(df, title) {
+
+  if (nrow(df) == 0) {
+    return(NULL)
+  }
+
+  ggplot(
+    df,
+    aes(x = Target, y = Eff_Percent)
+  ) +
+    geom_point(size = 2, alpha = 0.8) +
+    geom_smooth(
+      method = "lm",
+      se = TRUE,
+      linewidth = 1
+    ) +
+    facet_wrap(~Test, scales = "free") +
+    theme_classic() +
+    labs(
+      x = "Target Concentration",
+      y = "Efficiency (%)",
+      title = title
+    )
+}
+
+
+red_eff_NOx_target_plot <- plot_efficiency_target(
+  red_eff_NOx,
+  "NOx Standards vs Target"
+)
+
+rec_eff_NO2_target_plot <- plot_efficiency_target(
+  rec_eff_NO2,
+  "NO2 Standards vs Target"
+)
+
+
+if (!is.null(red_eff_NOx_target_plot)) {
+  print(red_eff_NOx_target_plot)
+}
+
+if (!is.null(rec_eff_NO2_target_plot)) {
+  print(rec_eff_NO2_target_plot)
+}
+
+
+#### Calculate Mean Efficiency ---------------------------------------
+
+# Return NA when the analyte was not analyzed
+
+mean_efficiency <- function(df) {
+
+  if (nrow(df) == 0 || all(is.na(df$Eff_Percent))) {
+    return(NA_real_)
+  }
+
+  mean(df$Eff_Percent, na.rm = TRUE)
+}
+
+
+NOx_mean_red_eff_NOx <- mean_efficiency(red_eff_NOx)
+
+NO2_mean_rec_eff_NO2 <- mean_efficiency(rec_eff_NO2)
+
+
+#### Report Efficiency Results ---------------------------------------
+
+if (!is.na(NOx_mean_red_eff_NOx)) {
+
+  print(NOx_mean_red_eff_NOx)
+
+  if (NOx_mean_red_eff_NOx >= 95) {
+    message("Mean NOx Reduction Efficiency >=95%: PROCEED")
+  } else {
+    message("Mean NOx Reduction Efficiency <95%: REASSESS")
+  }
+
+} else {
+
+  message("NOx reduction efficiency: NOT ANALYZED")
+}
+
+
+if (!is.na(NO2_mean_rec_eff_NO2)) {
+
+  print(NO2_mean_rec_eff_NO2)
+
+  if (NO2_mean_rec_eff_NO2 >= 95) {
+    message("Mean NO2 Recovery Efficiency >=95%: PROCEED")
+  } else {
+    message("Mean NO2 Recovery Efficiency <95%: REASSESS")
+  }
+
+} else {
+
+  message("NO2 recovery efficiency: NOT ANALYZED")
+}
+
+
+#### Add Efficiency Flags to Sample Data -----------------------------
+
+# Preserve existing QAQC flags
+
+append_qaqc_flag <- function(existing, new_flag) {
+
+  existing <- coalesce(existing, "")
+
+  if_else(
+    existing == "",
+    new_flag,
+    paste(existing, new_flag, sep = "; ")
+  )
+}
+
+
+# NOx reduction efficiency flag
+
+if (!is.na(NOx_mean_red_eff_NOx) &&
+    NOx_mean_red_eff_NOx < 95) {
+
+  df_all_cor <- df_all_cor %>%
+    mutate(
+      NOx_flag = if_else(
+        Test2 == "NOx",
+        append_qaqc_flag(
+          NOx_flag,
+          "NOx reduction efficiency low"
+        ),
+        NOx_flag
+      )
+    )
+}
+
+
+# NO2 recovery efficiency flag
+
+if (!is.na(NO2_mean_rec_eff_NO2) &&
+    NO2_mean_rec_eff_NO2 < 95) {
+
+  df_all_cor <- df_all_cor %>%
+    mutate(
+      NO2_flag = if_else(
+        Test2 == "NO2",
+        append_qaqc_flag(
+          NO2_flag,
+          "NO2 recovery efficiency low"
+        ),
+        NO2_flag
+      )
+    )
+}
+
+
+#### Final Check -----------------------------------------------------
+
+cat("\nEfficiency assessment completed.\n")
+
+cat("NOx mean efficiency:", NOx_mean_red_eff_NOx, "\n")
+cat("NO2 mean recovery:", NO2_mean_rec_eff_NO2, "\n")
+
+
+```
+
+\newpage
+
+## Analyze the Check Standards
+
+```{r Check Standards, echo=FALSE}
+
+#### Check Standards - Automatic QAQC -------------------------------
+
+cat("Check Standards\n")
+
+
+# Expected CCV concentrations and QAQC thresholds --------------------
+
+ccv_config <- tibble(
+  Test2 = c("NOx", "NH3", "PO4", "SO4", "NO2"),
+  CCV_expected = c(
+    NOx_CCV,
+    NH3_CCV,
+    PO4_CCV,
+    SO4_CCV,
+    NO2_CCV
+  ),
+  RSD_cutoff = c(5, 10, 10, 10, 10)
+) %>%
+  mutate(
+    CCV_lower = CCV_expected * (1 - CCV_tolerance),
+    CCV_upper = CCV_expected * (1 + CCV_tolerance)
+  )
+
+
+#### Pull Out Check Standards ----------------------------------------
+
+CCV_chks <- df_all %>%
+  filter(
+    !is.na(Sample_Name),
+    str_detect(Sample_Name, regex("CCV", ignore_case = TRUE)),
+    !is.na(Test2)
+  ) %>%
+  left_join(ccv_config, by = "Test2")
+
+
+#### Calculate RSD ----------------------------------------------------
+
+chks_rsd <- CCV_chks %>%
+  group_by(Test2, Run_Date) %>%
+  summarise(
+    n_CCV = sum(!is.na(Conc)),
+
+    RSD = if (
+      sum(!is.na(Conc)) >= 2 &&
+      is.finite(mean(Conc, na.rm = TRUE)) &&
+      mean(Conc, na.rm = TRUE) != 0
+    ) {
+      sd(Conc, na.rm = TRUE) /
+        abs(mean(Conc, na.rm = TRUE)) * 100
+    } else {
+      NA_real_
+    },
+
+    .groups = "drop"
+  ) %>%
+  left_join(
+    ccv_config %>% select(Test2, RSD_cutoff),
+    by = "Test2"
+  ) %>%
+  mutate(
+    chk_flag = case_when(
+      is.na(RSD) ~ "RSD NOT ASSESSED",
+      RSD >= RSD_cutoff ~ "RSD TOO HIGH: REASSESS",
+      TRUE ~ "RSD within range: PROCEED"
+    )
+  )
+
+
+# Preserve original object names --------------------------------------
+
+chks_NOx_rsd <- chks_rsd %>% filter(Test2 == "NOx")
+chks_NH3_rsd <- chks_rsd %>% filter(Test2 == "NH3")
+chks_PO4_rsd <- chks_rsd %>% filter(Test2 == "PO4")
+chks_SO4_rsd <- chks_rsd %>% filter(Test2 == "SO4")
+chks_NO2_rsd <- chks_rsd %>% filter(Test2 == "NO2")
+
+chks_NOx_flag <- chks_NOx_rsd
+chks_NH3_flag <- chks_NH3_rsd
+chks_PO4_flag <- chks_PO4_rsd
+chks_SO4_flag <- chks_SO4_rsd
+chks_NO2_flag <- chks_NO2_rsd
+
+
+#### Calculate CCV Recovery ------------------------------------------
+
+# Acceptance: 90-110% of expected CCV concentration
+
+CCV_chks <- CCV_chks %>%
+  group_by(Test2, Run_Date) %>%
+  mutate(
+    rep = row_number(),
+
+    CCV_recovery = if_else(
+      !is.na(Conc) &
+        !is.na(CCV_expected) &
+        CCV_expected > 0,
+      Conc / CCV_expected * 100,
+      NA_real_
+    ),
+
+    percent_diff = if_else(
+      !is.na(CCV_recovery),
+      abs(CCV_recovery - 100),
+      NA_real_
+    ),
+
+    diff_flag = case_when(
+      is.na(CCV_recovery) ~ NA_character_,
+      CCV_recovery >= (1 - CCV_tolerance) * 100 &
+        CCV_recovery <= (1 + CCV_tolerance) * 100 ~ "YES",
+      TRUE ~ "NO, rerun"
+    )
+  ) %>%
+  ungroup()
+
+
+#### Preserve Individual Analyte Objects -----------------------------
+
+NOx_chks <- CCV_chks %>% filter(Test2 == "NOx")
+NH3_chks <- CCV_chks %>% filter(Test2 == "NH3")
+PO4_chks <- CCV_chks %>% filter(Test2 == "PO4")
+SO4_chks <- CCV_chks %>% filter(Test2 == "SO4")
+NO2_chks <- CCV_chks %>% filter(Test2 == "NO2")
+
+
+#### Plot Check Standards --------------------------------------------
+
+plot_ccv <- function(df, analyte) {
+
+  if (nrow(df) == 0) {
+    return(NULL)
+  }
+
+  ggplot(
+    df,
+    aes(x = factor(rep), y = Conc, fill = diff_flag)
+  ) +
+    geom_col() +
+
+    geom_hline(
+      aes(yintercept = CCV_expected),
+      linetype = "dashed",
+      color = "black",
+      linewidth = 1
+    ) +
+
+    geom_hline(
+      aes(yintercept = CCV_lower),
+      linetype = "dotted",
+      color = "darkred"
+    ) +
+
+    geom_hline(
+      aes(yintercept = CCV_upper),
+      linetype = "dotted",
+      color = "darkred"
+    ) +
+
+    facet_wrap(~Run_Date) +
+
+    scale_fill_manual(
+      values = c(
+        "YES" = "chartreuse4",
+        "NO, rerun" = "darkred"
+      ),
+      na.value = "grey70"
+    ) +
+
+    theme_classic() +
+
+    labs(
+      x = "CCV",
+      y = "Concentration",
+      title = paste("Check Standards:", analyte),
+      fill = paste0(
+        "Recovery: ",
+        (1 - CCV_tolerance) * 100,
+        "-",
+        (1 + CCV_tolerance) * 100,
+        "%"
+      )
+    ) +
+
+    theme(legend.position = "bottom")
+}
+
+
+# Generate plots -------------------------------------------------------
+
+NOx_chks_plot <- plot_ccv(NOx_chks, "NOx")
+NH3_chks_plot <- plot_ccv(NH3_chks, "NH3")
+PO4_chks_plot <- plot_ccv(PO4_chks, "PO4")
+SO4_chks_plot <- plot_ccv(SO4_chks, "SO4")
+NO2_chks_plot <- plot_ccv(NO2_chks, "NO2")
+
+
+# Combine only available plots ----------------------------------------
+
+ccv_plots <- list(
+  NOx_chks_plot,
+  NH3_chks_plot,
+  PO4_chks_plot,
+  SO4_chks_plot,
+  NO2_chks_plot
+)
+
+ccv_plots <- Filter(Negate(is.null), ccv_plots)
+
+Chk_Std_Plots <- NULL
+
+if (length(ccv_plots) > 0) {
+
+  Chk_Std_Plots <- ggpubr::ggarrange(
+    plotlist = ccv_plots,
+    ncol = min(3, length(ccv_plots)),
+    nrow = ceiling(length(ccv_plots) / 3),
+    common.legend = TRUE,
+    legend = "bottom"
+  )
+
+  print(Chk_Std_Plots)
+}
+
+
+#### Calculate Percent of Acceptable CCVs ----------------------------
+
+chks_percent <- CCV_chks %>%
+  group_by(Test2, Run_Date) %>%
+  summarise(
+    n_CCV = n(),
+    n_valid = sum(!is.na(diff_flag)),
+
+    percent_within = if (
+      sum(!is.na(diff_flag)) > 0
+    ) {
+      mean(diff_flag == "YES", na.rm = TRUE) * 100
+    } else {
+      NA_real_
+    },
+
+    .groups = "drop"
+  ) %>%
+  mutate(
+    decision = case_when(
+      is.na(percent_within) ~ "NOT ASSESSED",
+      percent_within >= chks_flag ~ "PROCEED",
+      TRUE ~ "REASSESS"
+    )
+  )
+
+
+#### Preserve Original Object Names ----------------------------------
+
+NOx_chks_percent <- chks_percent %>% filter(Test2 == "NOx")
+NH3_chks_percent <- chks_percent %>% filter(Test2 == "NH3")
+PO4_chks_percent <- chks_percent %>% filter(Test2 == "PO4")
+SO4_chks_percent <- chks_percent %>% filter(Test2 == "SO4")
+NO2_chks_percent <- chks_percent %>% filter(Test2 == "NO2")
+
+
+#### Report CCV QAQC Results -----------------------------------------
+
+ccv_qaqc_summary <- chks_percent %>%
+  left_join(
+    chks_rsd %>%
+      select(Test2, Run_Date, RSD, chk_flag),
+    by = c("Test2", "Run_Date")
+  )
+
+knitr::kable(
+  ccv_qaqc_summary,
+  digits = 3,
+  caption = "Check Standards QAQC Summary"
+)
+
+
+#### Add CCV Flags to Sample Data ------------------------------------
+
+ccv_status <- df_all_cor %>%
+  filter(!is.na(Test2)) %>%
+  distinct(Test2, Run_Date) %>%
+  left_join(
+    ccv_qaqc_summary %>%
+      select(
+        Test2,
+        Run_Date,
+        decision,
+        chk_flag
+      ),
+    by = c("Test2", "Run_Date")
+  ) %>%
+  mutate(
+    CCV_QAQC = case_when(
+      is.na(decision) ~ "CCV missing",
+      decision == "NOT ASSESSED" ~ "CCV not assessed",
+      decision == "REASSESS" ~ "CCV checks out of range",
+      TRUE ~ ""
+    ),
+
+    CCV_RSD_QAQC = case_when(
+      is.na(chk_flag) ~ "CCV RSD not assessed",
+      chk_flag == "RSD NOT ASSESSED" ~ "CCV RSD not assessed",
+      chk_flag == "RSD TOO HIGH: REASSESS" ~ "CCV RSD too high",
+      TRUE ~ ""
+    )
+  )
+
+
+# Join QAQC results by analyte and run date ---------------------------
+
+df_all_cor <- df_all_cor %>%
+  select(-any_of(c("CCV_QAQC", "CCV_RSD_QAQC"))) %>%
+  left_join(
+    ccv_status %>%
+      select(Test2, Run_Date, CCV_QAQC, CCV_RSD_QAQC),
+    by = c("Test2", "Run_Date")
+  )
+
+
+#### Append Flags Without Duplicates ---------------------------------
+
+append_unique_flags <- function(existing, new_flag) {
+
+  mapply(
+    function(old, new) {
+
+      if (is.na(old)) old <- ""
+      if (is.na(new)) new <- ""
+
+      flags <- trimws(
+        strsplit(old, ";", fixed = TRUE)[[1]]
+      )
+
+      flags <- unique(flags[nzchar(flags)])
+
+      if (nzchar(new)) {
+        flags <- unique(c(flags, new))
+      }
+
+      paste(flags, collapse = "; ")
+
+    },
+    existing,
+    new_flag,
+    USE.NAMES = FALSE
+  )
+}
+
+
+# Apply QAQC flags to each analyte ------------------------------------
+
+for (analyte in c("NOx", "NH3", "PO4", "SO4", "NO2")) {
+
+  flag_col <- paste0(analyte, "_flag")
+
+  if (!flag_col %in% names(df_all_cor)) {
+    df_all_cor[[flag_col]] <- ""
+  }
+
+  current <- coalesce(df_all_cor[[flag_col]], "")
+
+  new_flag <- ifelse(
+    !is.na(df_all_cor$Test2) &
+      df_all_cor$Test2 == analyte,
+    coalesce(df_all_cor$CCV_QAQC, ""),
+    ""
+  )
+
+  current <- append_unique_flags(current, new_flag)
+
+  new_rsd_flag <- ifelse(
+    !is.na(df_all_cor$Test2) &
+      df_all_cor$Test2 == analyte,
+    coalesce(df_all_cor$CCV_RSD_QAQC, ""),
+    ""
+  )
+
+  df_all_cor[[flag_col]] <- append_unique_flags(
+    current,
+    new_rsd_flag
+  )
+}
+
+
+# Remove temporary columns -------------------------------------------
+
+df_all_cor <- df_all_cor %>%
+  select(-CCV_QAQC, -CCV_RSD_QAQC)
+
+
+#### Final Check -----------------------------------------------------
+
+cat("\nCheck Standards QAQC completed.\n")
+
+print(ccv_qaqc_summary)
+
+cat("\nQAQC flag columns:\n")
+
+print(
+  names(df_all_cor)[grepl("_flag$", names(df_all_cor))]
+)
+
+cat("\nCCV flags by analyte:\n")
+
+print(
+  df_all_cor %>%
+    count(Test2, PO4_flag, SO4_flag)
+)
+
+```
+
+\newpage
+
+## Analyze Blanks
+
+```{r Analyze Blanks, echo=FALSE}
+
+#### Analyze Blanks - Automatic QAQC -------------------------------
+
+cat("Analyze Blanks\n")
+
+# CCB acceptance: +/- 2% of highest calibration standard
+# Based on SEAL technician criteria
+
+
+#### Configure Blank QAQC -------------------------------------------
+
+# Calculate tolerance using the highest calibration standard
+# for each analyte and Run_Date
+
+blank_config <- stds %>%
+  filter(
+    !is.na(Test2),
+    !is.na(Run_Date)
+  ) %>%
+  group_by(Test2, Run_Date) %>%
+  summarise(
+    top_standard = if (any(is.finite(Target))) {
+      max(Target[is.finite(Target)])
+    } else {
+      NA_real_
+    },
+    .groups = "drop"
+  ) %>%
+  mutate(
+    CCB_limit = top_standard * CCB_tolerance
+  )
+
+
+#### Pull Out Blanks -------------------------------------------------
+
+CCB_blks <- df_all %>%
+  filter(
+    !is.na(Sample_Name),
+    str_detect(
+      Sample_Name,
+      regex("^CCB$", ignore_case = TRUE)
+    ),
+    !is.na(Test2)
+  ) %>%
+  arrange(Test2, Run_Date, datetime) %>%
+  group_by(Test2, Run_Date) %>%
+  mutate(rep = row_number()) %>%
+  ungroup()
+
+
+#### Compare Blanks Against CCB Tolerance ----------------------------
+
+CCB_blks <- CCB_blks %>%
+  left_join(
+    blank_config,
+    by = c("Test2", "Run_Date")
+  ) %>%
+  mutate(
+    diff_flag = case_when(
+      is.na(Conc) | is.na(CCB_limit) ~ NA_character_,
+      abs(Conc) <= CCB_limit ~ "YES",
+      TRUE ~ "NO, rerun"
+    )
+  )
+
+
+#### Preserve Original Object Names ---------------------------------
+
+NOx_blks <- CCB_blks %>%
+  filter(Test2 == "NOx") %>%
+  mutate(NOx_diff_flag = diff_flag)
+
+NH3_blks <- CCB_blks %>%
+  filter(Test2 == "NH3") %>%
+  mutate(NH3_diff_flag = diff_flag)
+
+PO4_blks <- CCB_blks %>%
+  filter(Test2 == "PO4") %>%
+  mutate(PO4_diff_flag = diff_flag)
+
+SO4_blks <- CCB_blks %>%
+  filter(Test2 == "SO4") %>%
+  mutate(SO4_diff_flag = diff_flag)
+
+NO2_blks <- CCB_blks %>%
+  filter(Test2 == "NO2") %>%
+  mutate(NO2_diff_flag = diff_flag)
+
+
+#### Calculate Percent of Acceptable Blanks -------------------------
+
+blks_percent <- CCB_blks %>%
+  group_by(Test2, Run_Date) %>%
+  summarise(
+    n_blanks = n(),
+    n_valid = sum(!is.na(diff_flag)),
+
+    percent_within = if (
+      sum(!is.na(diff_flag)) > 0
+    ) {
+      mean(
+        diff_flag == "YES",
+        na.rm = TRUE
+      ) * 100
+    } else {
+      NA_real_
+    },
+
+    .groups = "drop"
+  ) %>%
+  mutate(
+    decision = case_when(
+      is.na(percent_within) ~ "NOT ASSESSED",
+      percent_within >= chks_flag ~ "PROCEED",
+      TRUE ~ "REASSESS"
+    )
+  )
+
+
+#### Preserve Original Percent Objects -------------------------------
+
+NOx_blks_percent <- blks_percent %>%
+  filter(Test2 == "NOx")
+
+NH3_blks_percent <- blks_percent %>%
+  filter(Test2 == "NH3")
+
+PO4_blks_percent <- blks_percent %>%
+  filter(Test2 == "PO4")
+
+SO4_blks_percent <- blks_percent %>%
+  filter(Test2 == "SO4")
+
+NO2_blks_percent <- blks_percent %>%
+  filter(Test2 == "NO2")
+
+
+#### Plot Blanks -----------------------------------------------------
+
+plot_blanks <- function(df, analyte) {
+
+  if (nrow(df) == 0) {
+    return(NULL)
+  }
+
+  ggplot(
+    df,
+    aes(
+      x = factor(rep),
+      y = Conc,
+      fill = diff_flag
+    )
+  ) +
+    geom_col() +
+
+    geom_hline(
+      aes(yintercept = CCB_limit),
+      linetype = "dashed",
+      color = "darkred",
+      linewidth = 1
+    ) +
+
+    geom_hline(
+      aes(yintercept = -CCB_limit),
+      linetype = "dashed",
+      color = "darkred",
+      linewidth = 1
+    ) +
+
+    geom_hline(
+      yintercept = 0,
+      color = "black",
+      linewidth = 0.5
+    ) +
+
+    facet_wrap(~Run_Date) +
+
+    scale_fill_manual(
+      values = c(
+        "YES" = "deepskyblue3",
+        "NO, rerun" = "darkred"
+      ),
+      na.value = "grey70"
+    ) +
+
+    theme_classic() +
+
+    labs(
+      x = "Blank",
+      y = "Concentration",
+      title = paste(analyte, "Blanks"),
+      fill = paste0(
+        "CCB within +/- ",
+        CCB_tolerance * 100,
+        "% of top standard"
+      )
+    ) +
+
+    theme(legend.position = "bottom")
+}
+
+
+#### Generate Individual Plots ---------------------------------------
+
+NOx_blks_plot <- plot_blanks(NOx_blks, "NOx")
+NH3_blks_plot <- plot_blanks(NH3_blks, "NH3")
+PO4_blks_plot <- plot_blanks(PO4_blks, "PO4")
+SO4_blks_plot <- plot_blanks(SO4_blks, "SO4")
+NO2_blks_plot <- plot_blanks(NO2_blks, "NO2")
+
+
+#### Combine Only Available Plots ------------------------------------
+
+blanks_plots <- list(
+  NOx_blks_plot,
+  NH3_blks_plot,
+  PO4_blks_plot,
+  SO4_blks_plot,
+  NO2_blks_plot
+)
+
+blanks_plots <- Filter(
+  Negate(is.null),
+  blanks_plots
+)
+
+Blks_Plots <- NULL
+
+if (length(blanks_plots) > 0) {
+
+  Blks_Plots <- ggpubr::ggarrange(
+    plotlist = blanks_plots,
+    ncol = min(3, length(blanks_plots)),
+    nrow = ceiling(length(blanks_plots) / 3),
+    common.legend = TRUE,
+    legend = "bottom"
+  )
+
+  print(Blks_Plots)
+}
+
+
+#### Calculate Blank Statistics --------------------------------------
+
+# Descriptive statistics calculated exclusively from CCBs
+
+ccb_stats <- CCB_blks %>%
+  group_by(Test2, Run_Date) %>%
+  summarise(
+    n_CCB = sum(!is.na(Conc)),
+
+    CCB_Mean = if (all(is.na(Conc))) NA_real_
+               else mean(Conc, na.rm = TRUE),
+
+    CCB_Median = if (all(is.na(Conc))) NA_real_
+                 else median(Conc, na.rm = TRUE),
+
+    CCB_Q1 = if (all(is.na(Conc))) NA_real_
+             else as.numeric(quantile(Conc, 0.25, na.rm = TRUE)),
+
+    CCB_Min = if (all(is.na(Conc))) NA_real_
+              else min(Conc, na.rm = TRUE),
+
+    CCB_Max = if (all(is.na(Conc))) NA_real_
+              else max(Conc, na.rm = TRUE),
+
+    .groups = "drop"
+  ) %>%
+  left_join(
+    blank_config,
+    by = c("Test2", "Run_Date")
+  )
+
+
+#### Preserve Original Average Objects -------------------------------
+
+blank_avgs <- ccb_stats %>%
+  transmute(
+    Test = Test2,
+    Run_Date,
+    blk_avg = CCB_Mean
+  )
+
+blk_avg_NOx <- blank_avgs %>%
+  filter(Test == "NOx")
+
+blk_avg_NH3 <- blank_avgs %>%
+  filter(Test == "NH3")
+
+blk_avg_PO4 <- blank_avgs %>%
+  filter(Test == "PO4")
+
+blk_avg_SO4 <- blank_avgs %>%
+  filter(Test == "SO4")
+
+blk_avg_NO2 <- blank_avgs %>%
+  filter(Test == "NO2")
+
+
+#### Report Blank QAQC Results ---------------------------------------
+
+# Include analytes present in the run even when CCBs are missing
+
+blank_qaqc_summary <- df_all_cor %>%
+  filter(!is.na(Test2)) %>%
+  distinct(Test2, Run_Date) %>%
+  left_join(
+    blank_config,
+    by = c("Test2", "Run_Date")
+  ) %>%
+  left_join(
+    blks_percent,
+    by = c("Test2", "Run_Date")
+  ) %>%
+  mutate(
+    decision = case_when(
+      is.na(n_blanks) | n_blanks == 0 ~ "BLANK MISSING",
+      is.na(CCB_limit) ~ "NOT ASSESSED",
+      TRUE ~ decision
+    )
+  )
+
+
+knitr::kable(
+  blank_qaqc_summary,
+  digits = 4,
+  caption = "Blank QAQC Summary by Analyte and Run Date"
+)
+
+
+knitr::kable(
+  ccb_stats,
+  digits = 4,
+  caption = "CCB Descriptive Statistics and Acceptance Limits"
+)
+
+
+#### Add Blank Flags to Sample Data ----------------------------------
+
+blank_status <- blank_qaqc_summary %>%
+  mutate(
+    Blank_QAQC = case_when(
+      decision == "BLANK MISSING" ~ "Blank missing",
+      decision == "NOT ASSESSED" ~ "Blank not assessed",
+      decision == "REASSESS" ~
+        paste0(Test2, " blanks out of range"),
+      TRUE ~ ""
+    )
+  )
+
+
+#### Join Blank QAQC Results -----------------------------------------
+
+df_all_cor <- df_all_cor %>%
+  select(-any_of("Blank_QAQC")) %>%
+  left_join(
+    blank_status %>%
+      select(Test2, Run_Date, Blank_QAQC),
+    by = c("Test2", "Run_Date")
+  )
+
+
+#### Append Flags Without Duplicates ---------------------------------
+
+# Remove previous blank-related flags before applying the new criterion.
+# Preserve R2, CCV and other QAQC flags.
+
+remove_blank_flags <- function(existing) {
+
+  vapply(existing, function(old) {
+
+    if (is.na(old) || !nzchar(old)) return("")
+
+    flags <- trimws(strsplit(old, ";", fixed = TRUE)[[1]])
+
+    flags <- flags[
+      nzchar(flags) &
+      !grepl(
+        "^(NOx|NH3|PO4|SO4|NO2) blanks out of range$|^Blank (missing|not assessed)$",
+        flags
+      )
+    ]
+
+    paste(unique(flags), collapse = "; ")
+
+  }, character(1))
+}
+
+
+for (analyte in c("NOx", "NH3", "PO4", "SO4", "NO2")) {
+
+  flag_col <- paste0(analyte, "_flag")
+
+  if (!flag_col %in% names(df_all_cor)) {
+    df_all_cor[[flag_col]] <- ""
+  }
+
+  current <- remove_blank_flags(
+    df_all_cor[[flag_col]]
+  )
+
+  new_flag <- ifelse(
+    !is.na(df_all_cor$Test2) &
+      df_all_cor$Test2 == analyte,
+    coalesce(df_all_cor$Blank_QAQC, ""),
+    ""
+  )
+
+  df_all_cor[[flag_col]] <- append_unique_flags(
+    current,
+    new_flag
+  )
+}
+
+
+#### Remove Temporary Column -----------------------------------------
+
+df_all_cor <- df_all_cor %>%
+  select(-Blank_QAQC)
+
+
+#### Final Check -----------------------------------------------------
+
+cat("\nBlank QAQC completed.\n")
+
+print(blank_qaqc_summary)
+
+cat("\nQAQC flag columns:\n")
+
+print(
+  names(df_all_cor)[grepl("_flag$", names(df_all_cor))]
+)
+
+cat("\nBlank flags by analyte:\n")
+
+print(
+  df_all_cor %>%
+    count(Test2, PO4_flag, SO4_flag)
+)
+
+cat("\nCCB statistics:\n")
+
+print(ccb_stats, width = Inf)
+```
+
+\newpage
+
+##Unit Conversion
+
+```{r Unit conversion to uM, include=FALSE}
+
+# Pull out samples after QAQC
+
+samples <- df_all_cor %>%
+  filter(
+    !is.na(Sample_Name),
+    grepl("^[0-9]+_", Sample_Name)
+  )
+
+#Convert values based on the Test ID
+####Need to check this####
+##Everything is mg/L except Nitrite which is ug/L
+# ((mg/L) /1000) = g/L
+# (g/L) / (g/mol)) = mol/L
+# (mol/L) * 1,000,000 = umol/L
+
+##Nitrite
+# ((ug/L) /100,000) = g/L
+# (g/L) / (g/mol)) = mol/L
+# (mol/L) * 100,000 = umol/L
+
+samples <- samples %>%
+  mutate(
+    Conc_uM = case_when(
+      Test2 == "NOx" ~ Conc * 1000 / N_mw,
+      Test2 == "NH3" ~ Conc * 1000 / N_mw,
+      Test2 == "PO4" ~ Conc * 1000 / P_mw,
+      Test2 == "SO4" ~ Conc * 1000 / 96.06,
+      Test2 == "NO2" ~ Conc / N_mw,
+      TRUE ~ NA_real_
+    ),
+    Conc = pmax(Conc, 0),
+    Conc_uM = pmax(Conc_uM, 0)
+  )
+
+head(samples)
+
+```
+
+##Sample Flagging - Within range of standard curve
+
+```{r Sample Flagging, echo=FALSE, include = FALSE}
+
+#### Sample Flagging - Within Standard Curve Range --------------------
+####Need to know detection limit for all analytes####
+
+cat("Sample Flagging\n")
+
+sample_limits <- tibble(
+  Test2 = c("NOx", "NH3", "PO4", "SO4", "NO2"),
+  DL = c(NOx_dl, NH3_dl, PO4_dl, SO4_dl, NO2_dl),
+  Top = c(NOx_top, NH3_top, PO4_top, SO4_top, NO2_top)
+)
+
+samples_flagged <- samples %>%
+  select(-any_of(c("DL", "Top", "Conc_analyzed"))) %>%
+  left_join(sample_limits, by = "Test2") %>%
+  mutate(
+    Conc_analyzed = if_else(
+      !is.na(Dilution) & Dilution > 0,
+      Conc / Dilution,
+      NA_real_
+    ),
+
+    Conc_flag = case_when(
+      is.na(Conc_analyzed) | is.na(DL) | is.na(Top) ~ NA_character_,
+      Conc_analyzed < DL ~ "bdl",
+      Conc_analyzed > Top ~ "adl",
+      TRUE ~ "Within_Range"
+    )
+  ) %>%
+  select(-DL, -Top)
+
+samples_flagged %>%
+  count(Test2, Conc_flag)
+
+```
+
+##Pull out sample id information (Sample Identification)
+
+```{r Sample Identification, echo=FALSE, include = FALSE}
+
+#### Sample Identification -------------------------------------------
+
+cat("Sample Processing\n")
+
+# Create join key in metadata
+
+nutr_metadata2 <- nutr_metadata %>%
+  mutate(
+    join_id = paste(Box, box_trail, sep = "_")
+  )
+
+
+# Create join key in SEAL samples
+
+samples_flagged2 <- samples_flagged %>%
+  mutate(
+    join_id = stringr::str_extract(
+      Sample_Name,
+      "^[0-9]+_[0-9]+"
+    )
+  )
+
+
+#### Validate Metadata -----------------------------------------------
+
+# Check for duplicate join keys in metadata
+
+metadata_duplicates <- nutr_metadata2 %>%
+  count(join_id) %>%
+  filter(n > 1)
+
+if (nrow(metadata_duplicates) > 0) {
+  print(metadata_duplicates)
+  stop("Duplicate join_id values found in metadata.")
+}
+
+
+# Check for missing metadata matches
+
+missing_metadata <- samples_flagged2 %>%
+  distinct(join_id) %>%
+  anti_join(
+    nutr_metadata2,
+    by = "join_id"
+  )
+
+if (nrow(missing_metadata) > 0) {
+  print(missing_metadata)
+  stop("Some SEAL samples do not match metadata.")
+}
+
+
+#### Join SEAL Results with Metadata ---------------------------------
+
+samples_joined <- samples_flagged2 %>%
+  left_join(
+    nutr_metadata2,
+    by = "join_id",
+    relationship = "many-to-one"
+  )
+
+
+# Preserve original object name
+
+sample_flagged3 <- samples_joined
+
+
+#### Validate Join ---------------------------------------------------
+
+if (nrow(sample_flagged3) != nrow(samples_flagged2)) {
+  stop("Number of rows changed during metadata join.")
+}
+
+if (any(is.na(sample_flagged3$Vial_number))) {
+  stop("Some samples have missing Vial_number.")
+}
+
+
+cat("\nSample identification completed.\n")
+
+cat("SEAL records:", nrow(samples_flagged2), "\n")
+cat("Joined records:", nrow(sample_flagged3), "\n")
+
+cat(
+  "Unique vials:",
+  n_distinct(sample_flagged3$Vial_number),
+  "\n"
+)
+
+```
+
+## Check to see if samples run match metadata & merge info
+
+```{r check sample ids with metadata, echo=FALSE}
+
+#### Check Sample IDs with Metadata ----------------------------------
+
+cat("Check Sample IDs with Metadata\n")
+
+all_present <- all(
+  sample_flagged3$Vial_number %in%
+    nutr_metadata$Vial_number
+)
+
+if (all_present) {
+
+  message("All sample IDs are present in metadata.")
+
+} else {
+
+  message("Some sample IDs are missing from metadata.")
+
+  missing_ids <- setdiff(
+    sample_flagged3$Vial_number,
+    nutr_metadata$Vial_number
+  )
+
+  print(missing_ids)
+
+}
+
+
+# Final merged dataset
+
+merged_data <- sample_flagged3 %>%
+  mutate(
+    Vial_ID = Vial_number
+  )
+
+```
+
+\newpage
+
+## Visualize data
+
+```{r Visualize data, echo=FALSE, fig.height=10, fig.width=15}
+
+#### Visualize Data --------------------------------------------------
+
+cat("Visualize Data\n")
+
+merged_data <- merged_data %>%
+  mutate(
+    Zone = factor(
+      Zone,
+      levels = c("UP", "TR", "W", "OW", "Stream"),
+      ordered = TRUE
+    )
+  )
+
+
+#### Plot Function ---------------------------------------------------
+
+plot_nutrients <- function(df, analyte) {
+
+  df_plot <- df %>%
+    filter(Test2 == analyte)
+
+  if (nrow(df_plot) == 0) {
+    return(NULL)
+  }
+
+  ggplot(
+    df_plot,
+    aes(
+      x = factor(Vial_ID),
+      y = Conc,
+      fill = Site
+    )
+  ) +
+    geom_col(
+      position = position_dodge2(
+        preserve = "single"
+      )
+    ) +
+    facet_grid(
+      ~Zone,
+      scales = "free_x"
+    ) +
+    theme_classic(base_size = 14) +
+    labs(
+      x = "Vial Number",
+      y = "Concentration (reported units)",
+      title = paste("Porewater", analyte)
+    ) +
+    theme(
+      axis.text.x = element_text(
+        angle = 90,
+        hjust = 1
+      )
+    )
+}
+
+
+#### Generate Plots --------------------------------------------------
+
+viz_NOx_plot <- plot_nutrients(merged_data, "NOx")
+viz_NH3_plot <- plot_nutrients(merged_data, "NH3")
+viz_PO4_plot <- plot_nutrients(merged_data, "PO4")
+viz_SO4_plot <- plot_nutrients(merged_data, "SO4")
+viz_NO2_plot <- plot_nutrients(merged_data, "NO2")
+
+
+#### Print Available Plots -------------------------------------------
+
+nutrient_plots <- list(
+  viz_NOx_plot,
+  viz_NH3_plot,
+  viz_PO4_plot,
+  viz_SO4_plot,
+  viz_NO2_plot
+)
+
+for (p in nutrient_plots) {
+  if (!is.null(p)) {
+    print(p)
+  }
+}
+
+
+```
+
+## Prep for Export Processed Data
+
+```{r Export Processed Data, include=FALSE}
+
+#### Export Processed Data -------------------------------------------
+
+cat("Export Processed Data\n")
+
+
+#### Prepare Data ----------------------------------------------------
+
+# Standard analyte order
+
+all_analytes <- c(
+  "NOx", "NH3", "PO4", "SO4", "NO2"
+)
+
+
+# Create one QAQC flag column for the measured analyte
+
+merged_data2 <- merged_data %>%
+  mutate(
+    QAQC_flag = case_when(
+      Test2 == "NOx" ~ NOx_flag,
+      Test2 == "NH3" ~ NH3_flag,
+      Test2 == "PO4" ~ PO4_flag,
+      Test2 == "SO4" ~ SO4_flag,
+      Test2 == "NO2" ~ NO2_flag,
+      TRUE ~ NA_character_
+    ),
+    Test2 = factor(
+      Test2,
+      levels = all_analytes
+    )
+  )
+
+
+#### Check Duplicate Measurements ------------------------------------
+
+# Each vial should have one selected result per analyte
+
+export_duplicates <- merged_data2 %>%
+  count(Vial_ID, Test2) %>%
+  filter(n > 1)
+
+if (nrow(export_duplicates) > 0) {
+
+  print(export_duplicates)
+
+  stop(
+    "Multiple results found for the same vial and analyte."
+  )
+}
+
+
+#### Create Individual QAQC Check Columns ----------------------------
+
+# R2 assessment
+r2_checks <- r2_qc_all %>%
+  transmute(
+    Test2 = Test,
+    Run_Date,
+    R2_check = case_when(
+      is.na(R_squared) ~ "NOT_ASSESSED",
+      R_squared < r2_cutoff ~ "REASSESS",
+      TRUE ~ "PROCEED"
+    )
+  )
+
+# CCV assessment
+ccv_checks <- ccv_qaqc_summary %>%
+  transmute(
+    Test2,
+    Run_Date,
+    CCV_check = decision,
+    CCV_RSD_check = case_when(
+      is.na(RSD) ~ "NOT_ASSESSED",
+      chk_flag == "RSD TOO HIGH: REASSESS" ~ "REASSESS",
+      TRUE ~ "PROCEED"
+    )
+  )
+
+# CCB assessment
+ccb_checks <- blank_qaqc_summary %>%
+  transmute(
+    Test2,
+    Run_Date,
+    CCB_check = case_when(
+      decision == "BLANK MISSING" ~ "NOT_ASSESSED",
+      TRUE ~ decision
+    )
+  )
+
+# Join QAQC checks to each measurement
+merged_data2 <- merged_data2 %>%
+  left_join(r2_checks, by = c("Test2", "Run_Date")) %>%
+  left_join(ccv_checks, by = c("Test2", "Run_Date")) %>%
+  left_join(ccb_checks, by = c("Test2", "Run_Date")) %>%
+  mutate(
+    across(
+      c(R2_check, CCV_check, CCV_RSD_check, CCB_check),
+      ~ replace_na(.x, "NOT_ASSESSED")
+    )
+  )
+
+
+#### Create Wide Dataset ---------------------------------------------
+# One row per vial
+# Separate columns for each analyte and measurement type
+
+all_analytes <- c("NOx", "NH3", "PO4", "SO4", "NO2")
+
+final_wide <- merged_data2 %>%
+  mutate(
+    Test2 = factor(Test2, levels = all_analytes)
+  ) %>%
+  select(
+    Vial_ID,
+    Test2,
+    Conc,
+    Conc_uM,
+    Conc_flag,
+    QAQC_flag,
+    R2_check,
+    CCV_check,
+    CCV_RSD_check,
+    CCB_check
+  ) %>%
+  pivot_wider(
+    id_cols = Vial_ID,
+    names_from = Test2,
+    values_from = c(
+      Conc,
+      Conc_uM,
+      Conc_flag,
+      QAQC_flag,
+      R2_check,
+      CCV_check,
+      CCV_RSD_check,
+      CCB_check
+    ),
+    names_glue = "{Test2}_{.value}",
+    names_expand = TRUE
+  )
+
+
+#### Prepare Metadata -----------------------------------------------
+
+# Keep one metadata record per vial
+
+metadata_export <- merged_data2 %>%
+  select(
+    Vial_ID,
+    Box,
+    box_trail,
+    Vial_number,
+    Year,
+    Month,
+    Day,
+    Site,
+    Zone,
+    Water,
+    Repl,
+    Depth
+  ) %>%
+  distinct()
+
+
+# Validate one metadata record per vial
+
+if (anyDuplicated(metadata_export$Vial_ID) > 0) {
+  stop("Conflicting metadata found for the same vial.")
+}
+
+
+#### Add Run Dates ---------------------------------------------------
+
+run_dates <- merged_data2 %>%
+  group_by(Vial_ID) %>%
+  summarise(
+    Run_Date = paste(
+      sort(unique(as.character(Run_Date[!is.na(Run_Date)]))),
+      collapse = "; "
+    ),
+    .groups = "drop"
+  )
+
+
+#### Merge Metadata and Results --------------------------------------
+
+final_data <- metadata_export %>%
+  left_join(
+    final_wide,
+    by = "Vial_ID",
+    relationship = "one-to-one"
+  ) %>%
+  left_join(
+    run_dates,
+    by = "Vial_ID",
+    relationship = "one-to-one"
+  )
+
+
+#### Rename Output Columns -------------------------------------------
+
+final_data <- final_data %>%
+  rename(
+    NOx_Conc_mgL = NOx_Conc,
+    NOx_Conc_Flag = NOx_Conc_flag,
+    NOx_QAQC_Flag = NOx_QAQC_flag,
+
+    NH3_Conc_mgL = NH3_Conc,
+    NH3_Conc_Flag = NH3_Conc_flag,
+    NH3_QAQC_Flag = NH3_QAQC_flag,
+
+    PO4_Conc_mgL = PO4_Conc,
+    PO4_Conc_Flag = PO4_Conc_flag,
+    PO4_QAQC_Flag = PO4_QAQC_flag,
+
+    SO4_Conc_mgL = SO4_Conc,
+    SO4_Conc_Flag = SO4_Conc_flag,
+    SO4_QAQC_Flag = SO4_QAQC_flag,
+
+    NO2_Conc_mgL = NO2_Conc,
+    NO2_Conc_Flag = NO2_Conc_flag,
+    NO2_QAQC_Flag = NO2_QAQC_flag
+  )
+
+
+#### Organize Final Output --------------------------------------------
+
+# Desired analyte order
+analyte_order <- c("NOx", "NO2", "NH3", "PO4", "SO4")
+
+# Convert QAQC results to logical flags
+for (analyte in analyte_order) {
+
+  # Concentration within calibration range
+  final_data[[paste0(analyte, "_conc_within_range")]] <-
+    case_when(
+      final_data[[paste0(analyte, "_Conc_Flag")]] == "Within_Range" ~ TRUE,
+      final_data[[paste0(analyte, "_Conc_Flag")]] %in% c("bdl", "adl") ~ FALSE,
+      TRUE ~ NA
+    )
+
+  # CCV recovery
+  final_data[[paste0(analyte, "_flag_ccvs_ok")]] <-
+    case_when(
+      final_data[[paste0(analyte, "_CCV_check")]] == "PROCEED" ~ TRUE,
+      final_data[[paste0(analyte, "_CCV_check")]] == "REASSESS" ~ FALSE,
+      TRUE ~ NA
+    )
+
+  # CCB acceptance
+  final_data[[paste0(analyte, "_flag_ccb_ok")]] <-
+    case_when(
+      final_data[[paste0(analyte, "_CCB_check")]] == "PROCEED" ~ TRUE,
+      final_data[[paste0(analyte, "_CCB_check")]] == "REASSESS" ~ FALSE,
+      TRUE ~ NA
+    )
+
+  # R2 acceptance
+  final_data[[paste0(analyte, "_flag_r2_ok")]] <-
+    case_when(
+      final_data[[paste0(analyte, "_R2_check")]] == "PROCEED" ~ TRUE,
+      final_data[[paste0(analyte, "_R2_check")]] == "REASSESS" ~ FALSE,
+      TRUE ~ NA
+    )
+
+  # CCV RSD acceptance
+  final_data[[paste0(analyte, "_flag_ccv_rsd_ok")]] <-
+    case_when(
+      final_data[[paste0(analyte, "_CCV_RSD_check")]] == "PROCEED" ~ TRUE,
+      final_data[[paste0(analyte, "_CCV_RSD_check")]] == "REASSESS" ~ FALSE,
+      TRUE ~ NA
+    )
+}
+
+#### Add Project Information -----------------------------------------
+final_data <- final_data %>%
+  mutate(
+    Project = paste0("COMPASS_LE_Synoptic_Sites_", box_id),
+    .before = 1
+  ) %>%
+  arrange(Vial_number)
+
+
+#### Define Final Column Order ----------------------------------------
+
+metadata_cols <- c(
+  "Project", "Vial_ID", "Box", "box_trail",
+  "Vial_number", "Year", "Month", "Day",
+  "Site", "Zone", "Water", "Repl", "Depth"
+)
+
+analyte_cols <- unlist(lapply(analyte_order, function(a) {
+  paste0(a, c(
+    "_Conc_mgL",
+    "_Conc_uM",
+    "_conc_within_range",
+    "_flag_ccvs_ok",
+    "_flag_ccb_ok",
+    "_flag_r2_ok",
+    "_flag_ccv_rsd_ok"
+  ))
+}))
+
+#### Select Final Columns --------------------------------------------
+
+final_data <- final_data %>%
+  select(
+    all_of(metadata_cols),
+    all_of(analyte_cols),
+    Run_Date
+  )
+
+#### Validate Final Dataset ------------------------------------------
+
+cat("\nFinal dataset dimensions:\n")
+
+print(dim(final_data))
+
+cat("\nUnique vials:\n")
+
+print(n_distinct(final_data$Vial_ID))
+
+cat("\nMissing vial numbers:\n")
+
+print(sum(is.na(final_data$Vial_number)))
+
+
+
+```
+
+## Export process data to a CSV file
+
+```{r}
+
+#### Export CSV ------------------------------------------------------
+
+write.csv(
+  final_data,
+  final_path,
+  row.names = FALSE
+)
+
+cat("\nExport completed:", final_path, "\n")
+
+```
+
+## End
+
+
+
+
+
+

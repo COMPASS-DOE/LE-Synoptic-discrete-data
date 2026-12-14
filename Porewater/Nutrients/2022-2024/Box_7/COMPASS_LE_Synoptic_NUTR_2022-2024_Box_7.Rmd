@@ -18,12 +18,12 @@ output:
     number_sections: true
     df_print: paged
     theme: flatly
-
 ---
 
 \newpage
 
-## Run Information 
+## Run Information
+
 ```{r run information, include=TRUE}
 #set the run date & user name 
   run_code_date <- "03/06/2026"
@@ -61,6 +61,7 @@ output:
 ```
 
 ##Setup
+
 ```{r setup, include=FALSE}
 
 #let you know which section you are in 
@@ -138,7 +139,8 @@ rep_flag = 25
 
 ```
 
-##Read in metadata and create similar sample IDs for matching to samples 
+##Read in metadata and create similar sample IDs for matching to samples
+
 ```{r pull in metadata for later, include=FALSE}
 
 #read in the raw metadata file 
@@ -180,6 +182,7 @@ nutr_metadata <- raw_metadata %>%
 \newpage
 
 ##Import Data & Clean
+
 ```{r Import Data, include=FALSE}
 cat("Import Data")
 
@@ -232,6 +235,7 @@ head(df_all)
 ```
 
 ##Assessing standard Curves
+
 ```{r Pull out Standard Curves, echo=FALSE}
 
 #### Standard curves — automatic per Run_Date for all analyses ####
@@ -393,8 +397,8 @@ std_curve_combo <- bind_rows(
 )
 ```
 
+## Plot standard curves
 
-## Plot standard curves 
 ```{r Plot Standard Curves, echo=FALSE}
 
 #Plot standard Curve or Curves 
@@ -789,11 +793,11 @@ df_all <- df_all2 %>%
 
 
 ```
- 
- \newpage
 
+\newpage
 
 ##Dilution Corrections - ensure the latest dilution is kept
+
 ```{r Dilution Corrections, echo=FALSE}
 
 ####It looks like all duplicates were already removed?####
@@ -881,8 +885,8 @@ df_all_cor <- df_all %>%
 
 ```
 
- 
-## Check NOx Reduction Efficiency 
+## Check NOx Reduction Efficiency
+
 ```{r Assess reduction Efficiency, echo=FALSE}
 
 #check on the reduction efficiency for the NOx test and recovery for NO2 
@@ -989,6 +993,7 @@ if (!is.na(NO2_mean_rec_eff_NO2) && NO2_mean_rec_eff_NO2 < 95) {
 \newpage
 
 ## Analyze the Check Standards
+
 ```{r Check Standards, echo=FALSE}
 
 #Pull out check standards from raw file --------------------------------------------
@@ -1425,7 +1430,8 @@ df_all_cor <- df_all_cor %>%
 
 \newpage
 
-## Analyze Blanks 
+## Analyze Blanks
+
 ```{r Analyze Blanks, echo=FALSE}
 
 ## CCB was used as the blank for all analytes
@@ -1972,8 +1978,6 @@ df_all_cor <- df_all_cor %>%
 
 \newpage
 
-
-
 ```{r Unit conversion to uM, include=FALSE}
 
 #Convert values based on the Test ID
@@ -2007,8 +2011,8 @@ samples <- samples %>%
 head(samples)
 ```
 
-
 ##Sample Flagging - Within range of standard curve
+
 ```{r Sample Flagging, echo=FALSE, include = FALSE}
 
 ####Need to know detection limit for all analytes####
@@ -2045,7 +2049,8 @@ samples_flagged <- samples %>%
 
 ```
 
-##Pull out sample id information 
+##Pull out sample id information
+
 ```{r Sample Identification, echo=FALSE, include = FALSE}
 
 cat("Sample Processing")
@@ -2105,6 +2110,7 @@ samples_flagged2 <- samples_flagged %>%
 ```
 
 ## Check to see if samples run match metadata & merge info
+
 ```{r check sample ids with metadata, echo=FALSE}
 
 cat("Check Sample IDs with Metadata")
@@ -2132,6 +2138,7 @@ merged_data <- samples_flagged2 %>%
 \newpage
 
 ## Visualize data
+
 ```{r Visualize data, echo=FALSE, fig.height=10, fig.width=15}
 cat("Visualize Data")
 
@@ -2251,8 +2258,8 @@ viz_NO2_plot
 
 ```
 
-
 ##Export Processed Data
+
 ```{r Export Processed Data, include=FALSE}
 
 cat("Export Processed Data")
@@ -2423,8 +2430,4 @@ final_data <- final_data_labeled %>%
 
 ```
 
-
 #end
-
-
-
